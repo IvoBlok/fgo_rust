@@ -1,7 +1,7 @@
 use std::ops;
 use rand::Rng;
 
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 pub struct Atom {
     pub vals: [f32; 3],
 }

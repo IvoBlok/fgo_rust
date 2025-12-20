@@ -1,5 +1,9 @@
 use itertools::Itertools;
 
+use rand::distr::weighted::WeightedIndex;
+use rand::distr::{Distribution, weighted};
+use rand::Rng;
+
 mod atom_module;
 use atom_module::Atom;
 
@@ -125,15 +129,17 @@ impl FGO {
     }
 
     pub fn run(&self) -> f32 {
-        let mut cluster: Cluster = Cluster::random(self.number_of_atoms, self.grid_spacing);
+        let mut cluster = Cluster::random(self.number_of_atoms, self.grid_spacing);
 
         self.local_discrete_optimization(&mut cluster);
-        self.local_real_optimization(&mut cluster);
-        return cluster.total_potential();
 
-        //let mut candidates = self.discrete_monte_carlo(&mut cluster, 1.0, -4.1, 1.25, 0.4, 2.5);
-        //self.local_real_optimization(&mut candidates[0]);
-        //return candidates[0].total_potential();
+        let mut candidates = self.discrete_monte_carlo(&mut cluster, 1.0, -4.1, 1.25, 0.4, 2.5);
+        for cluster in candidates.iter_mut() {
+            self.local_real_optimization(cluster);
+        }
+
+        let best_candidate = candidates.iter().min_by(|a, b| a.total_potential().partial_cmp(&b.total_potential()).unwrap()).unwrap();
+        return best_candidate.total_potential();
     }
 
     fn local_discrete_optimization(
@@ -197,7 +203,7 @@ impl FGO {
 
     fn discrete_monte_carlo(
         &self,
-        cluster: &mut Cluster,
+        start_cluster: &mut Cluster,
         active_energy: f32,
         target_energy: f32,
         target_sigma: f32,
@@ -205,36 +211,60 @@ impl FGO {
         convergence_factor: f32,
     ) -> Vec<Cluster> {
         let mut candidates: Vec<Cluster> = Vec::new();
-        candidates.push(cluster.clone());
+        candidates.push(start_cluster.clone());
 
-        let mut atom_active_weights: Vec<f32> = Vec::with_capacity(self.number_of_atoms);
-        let mut atom_target_weights: Vec<f32> = Vec::with_capacity(self.number_of_atoms);
+        let mut atom_active_weights: Vec<f32> = vec![0.0; self.number_of_atoms];
+        let mut atom_target_weights: Vec<f32> = vec![0.0; self.number_of_atoms];
 
+        let mut best_potential = start_cluster.total_potential();
         let mut steps_since_change = 0;
+        let mut rng = rand::rng();
 
         while steps_since_change < (convergence_factor * self.number_of_atoms as f32) as i32 {
 
             for atom_index in 0..self.number_of_atoms {
-                let neighbours = cluster.get_neighbours(atom_index, self.cutoff_distance);
-                let atom_energy = cluster.atom_potential(atom_index, &neighbours);
+                let neighbours = candidates.last().unwrap().get_neighbours(atom_index, self.cutoff_distance);
+                let atom_energy = candidates.last().unwrap().atom_potential(atom_index, &neighbours);
 
                 atom_active_weights[atom_index] = (atom_energy / active_energy).exp();
-                atom_target_weights[atom_index] = (0.5 * (atom_energy - target_energy).powi(2) / target_sigma.powi(2)).exp();
+                atom_target_weights[atom_index] = (-0.5 * (atom_energy - target_energy).powi(2) / target_sigma.powi(2)).exp();
             }
 
-            // TODO get random active and target atom index from distribution defined by the weights in the vectors
-            let active_index = 0;
-            let target_index = 0;
-            
+            // get random active and target atom index from distribution defined by the weights in the vectors
+            let active_index = WeightedIndex::new(&atom_active_weights).unwrap().sample(&mut rng);
+            let target_index = WeightedIndex::new(&atom_target_weights).unwrap().sample(&mut rng);
+
+            // Ensure active and target atoms are different
+            let target_index = if active_index == target_index {
+                (target_index + 1) % self.number_of_atoms
+            } else {
+                target_index
+            };
+
             // copy last modified cluster, to use as the starting point for this iteration
-            candidates.push(candidates.last().cloned().unwrap());
+            let mut new_cluster = candidates.last().unwrap().clone();
             
             // move active atom to random point in neighbourhood of the target
-
+            new_cluster.atoms[active_index] = new_cluster.atoms[target_index] + Atom::new_random_in_sphere(1.0, self.grid_spacing);
+            
             // locally optimize this single moved atom
+            self.local_discrete_frozen_optimization(&mut new_cluster, active_index);
 
             // accept the new cluster if either the total energy has decreased or if it is lucky (depending on how much worse the new cluster is)
-            
+            let old_potential = candidates.last().unwrap().total_potential();
+            let new_potential = new_cluster.total_potential();
+            let potential_diff = new_potential - old_potential;
+
+            if potential_diff < 0.0 || rng.random::<f32>() < (-potential_diff / acceptance_energy).exp() {
+                candidates.push(new_cluster);
+            }
+
+            if new_potential < best_potential {
+                best_potential = new_potential;
+                steps_since_change = 0;
+            } else {
+                steps_since_change += 1;
+            }
         }
 
         return candidates;
@@ -265,7 +295,6 @@ impl FGO {
             }
 
             let optimal_step_factor = -(potential2 - 4.0 * potential1 + 3.0 * potential0) / (2.0 * potential2 - 4.0 * potential1 + 2.0 * potential0);
-active_index
             for (i, atom) in cluster.atoms.iter_mut().enumerate() {
                 *atom += (optimal_step_factor * self.gradient_step_size) * &gradient[i];
             }
