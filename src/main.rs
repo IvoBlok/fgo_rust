@@ -128,12 +128,12 @@ impl FGO {
         let mut cluster: Cluster = Cluster::random(self.number_of_atoms, self.grid_spacing);
 
         self.local_discrete_optimization(&mut cluster);
+        self.local_real_optimization(&mut cluster);
+        return cluster.total_potential();
 
-        let mut candidates = self.discrete_monte_carlo(&mut cluster, 1.0, -4.1, 1.25, 0.4, 2.5);
-        
-        self.local_real_optimization(&mut candidates[0]);
-
-        return candidates[0].total_potential();
+        //let mut candidates = self.discrete_monte_carlo(&mut cluster, 1.0, -4.1, 1.25, 0.4, 2.5);
+        //self.local_real_optimization(&mut candidates[0]);
+        //return candidates[0].total_potential();
     }
 
     fn local_discrete_optimization(
@@ -265,13 +265,13 @@ impl FGO {
             }
 
             let optimal_step_factor = -(potential2 - 4.0 * potential1 + 3.0 * potential0) / (2.0 * potential2 - 4.0 * potential1 + 2.0 * potential0);
-
+active_index
             for (i, atom) in cluster.atoms.iter_mut().enumerate() {
                 *atom += (optimal_step_factor * self.gradient_step_size) * &gradient[i];
             }
             
-            println!("real optimization: {:.5?}", cluster.total_potential());
-            if (potential0 - cluster.total_potential()) < 0.0001 {
+            //println!("real optimization: {:.5?}", cluster.total_potential());
+            if (potential0 - cluster.total_potential()) < 0.00000001 {
                 break;
             }
         }
@@ -281,7 +281,9 @@ impl FGO {
 
 
 fn main() {
-    let fgo = FGO::new(10, 0.02, 2.1, 0.001);
-    let potential = fgo.run();
-    println!("Cluster potential: {:.2?}", potential);
+    for i in 2..50 {
+        let fgo = FGO::new(i, 0.01, 2.1, 0.001);
+        let potential = fgo.run();
+        println!("Energy for cluster of {i} atoms: {:.3?}", potential);
+    }
 }   
